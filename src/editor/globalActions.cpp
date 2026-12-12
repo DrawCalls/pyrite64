@@ -45,7 +45,30 @@ namespace
     return ctx.toolchain.getState().toolchainPath;
   }
 
+  /// Wraps a full shell command so popen() keeps inner quotes intact.
+  /// On Windows popen() runs `cmd.exe /c`, which strips the outermost pair of quotes.
+  std::string wrapShellCmd(const std::string &cmd)
+  {
+#ifdef _WIN32
+    return "\"" + cmd + "\"";
+#else
+    return cmd;
+#endif
+  }
+
+  /// Command that uploads (and boots) the ROM on a SummerCart64 connected over USB.
+  /// See https://github.com/Polprzewodnikowy/SummerCart64 (sc64deployer upload).
+  std::string getSC64UploadCmd(const std::string &z64Path)
+  {
+    std::string deployer = ctx.prefs.pathSC64Deployer.empty() ? "sc64deployer" : ctx.prefs.pathSC64Deployer;
+    std::string cmd = "\"" + deployer + "\" upload";
+    if (!ctx.prefs.sc64UploadArgs.empty()) cmd += " " + ctx.prefs.sc64UploadArgs;
+    cmd += " \"" + z64Path + "\"";
+    return wrapShellCmd(cmd);
+  }
+
   /// Saves the project and kicks off the build on a worker thread. See Type::PROJECT_BUILD.
+  /// arg: "" = build only, "run" = start the emulator after, "sc64" = upload to a SummerCart64 after.
   void startBuild(const std::string &arg)
   {
     ImGui::SetWindowFocus("Log");
@@ -63,14 +86,14 @@ namespace
       // which on Windows invokes `cmd.exe /c`; cmd strips the outermost pair
       // of quotes, so the whole command is wrapped in an extra pair to keep
       // the per-path quotes intact.
-#ifdef _WIN32
-      runCmd = "\"\"" + ctx.project->conf.pathEmu + "\" \"" + z64Path + "\"\"";
-#else
-      runCmd = "\"" + ctx.project->conf.pathEmu + "\" \"" + z64Path + "\"";
-#endif
+      runCmd = wrapShellCmd("\"" + ctx.project->conf.pathEmu + "\" \"" + z64Path + "\"");
+    }
+    bool isSC64 = arg == "sc64";
+    if (isSC64) {
+      runCmd = getSC64UploadCmd(z64Path);
     }
 
-    ctx.futureBuildRun = std::async(std::launch::async, [] (std::string configPath, std::string runCmd)
+    ctx.futureBuildRun = std::async(std::launch::async, [] (std::string configPath, std::string runCmd, bool isSC64)
     {
       auto oldPATH = getProcessPath();
       bool result = false;
@@ -92,10 +115,19 @@ namespace
         return;
       }
 
-      if (!runCmd.empty()) {
+      if (isSC64) {
+        Utils::Logger::log("Uploading ROM to SummerCart64...");
+        if (Utils::Proc::runSyncLogged(runCmd)) {
+          Editor::Noti::add(Editor::Noti::Type::SUCCESS, "ROM uploaded to SummerCart64");
+        } else {
+          Editor::Noti::add(Editor::Noti::Type::ERROR,
+            "SummerCart64 upload failed, see the Log window.\n"
+            "Check the cartridge is connected and the sc64deployer path in Preferences.");
+        }
+      } else if (!runCmd.empty()) {
         Utils::Proc::runSyncLogged(runCmd);
       }
-    }, ctx.project->getConfigPath(), runCmd);
+    }, ctx.project->getConfigPath(), runCmd, isSC64);
   }
 }
 
@@ -268,6 +300,10 @@ namespace Editor::Actions
 
     registerAction(Type::PROJECT_BUILD_RUN, "Build & Run Project", [](const std::string&) {
       return call(Type::PROJECT_BUILD, "run");
+    }).isAvailable = hasProject;
+
+    registerAction(Type::PROJECT_BUILD_SC64, "Build & Upload to SummerCart64", [](const std::string&) {
+      return call(Type::PROJECT_BUILD, "sc64");
     }).isAvailable = hasProject;
 
     registerAction(Type::ASSETS_RELOAD, "Reload Assets", [](const std::string&) {

@@ -11,6 +11,7 @@
 #include "misc/cpp/imgui_stdlib.h"
 #include "../../imgui/helper.h"
 #include "../../keymap.h"
+#include "../../../utils/filePicker.h"
 
 
 bool Editor::PreferenceOverlay::draw()
@@ -59,6 +60,24 @@ bool Editor::PreferenceOverlay::draw()
     ImTable::end();
   }
 
+  if (ImGui::CollapsingHeader("SummerCart64", ImGuiTreeNodeFlags_DefaultOpen)) {
+    ImTable::start("SummerCart64");
+    ImTable::add("sc64deployer");
+    if (ImGui::Button(ICON_MDI_FOLDER_OUTLINE "##sc64Path")) {
+      Utils::FilePicker::open([](const std::string &path) {
+        ctx.prefs.pathSC64Deployer = path;
+      }, {});
+    }
+    ImGui::SameLine();
+    ImGui::InputTextWithHint("##sc64PathInput", "sc64deployer (from PATH)", &ctx.prefs.pathSC64Deployer);
+    ImGui::SetItemTooltip("Path to sc64deployer, used by Build > Build & Upload to SC64.\nLeave as 'sc64deployer' if it is on your PATH.");
+
+    ImTable::add("Extra Upload Args");
+    ImGui::InputTextWithHint("##sc64Args", "e.g. --direct", &ctx.prefs.sc64UploadArgs);
+    ImGui::SetItemTooltip("Extra arguments passed to 'sc64deployer upload',\ne.g. --direct (skip bootloader) or --reboot.");
+    ImTable::end();
+  }
+
   if (ImGui::CollapsingHeader("Keymap", ImGuiTreeNodeFlags_DefaultOpen)) {
     ImTable::start("Keymap");
     int keymapPreset = (int)ctx.prefs.keymapPreset;
@@ -77,6 +96,7 @@ bool Editor::PreferenceOverlay::draw()
       ImTable::addKeybind("Reload Assets", ctx.prefs.keymap.reloadAssets, defaults.reloadAssets);
       ImTable::addKeybind("Build",         ctx.prefs.keymap.build,        defaults.build);
       ImTable::addKeybind("Build & Run",   ctx.prefs.keymap.buildAndRun,  defaults.buildAndRun);
+      ImTable::addKeybind("Build & Upload to SC64", ctx.prefs.keymap.buildAndUploadSC64, defaults.buildAndUploadSC64);
       ImTable::addKeybind("Search Actions", ctx.prefs.keymap.actionSearch, defaults.actionSearch);
       ImTable::addKeybind("Zoom In",       ctx.prefs.keymap.zoomIn,       defaults.zoomIn);
       ImTable::addKeybind("Zoom Out",      ctx.prefs.keymap.zoomOut,      defaults.zoomOut);
