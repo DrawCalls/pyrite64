@@ -115,17 +115,23 @@ uint32_t Build::writeObject(Build::SceneCtx &ctx, Project::Object &obj, bool sav
   };
 
 
+  // editor-only components (e.g. brushes) have no build function and are left out
+  auto isBuilt = [](const Project::Component::Entry &comp) {
+    return comp.id < 0 || comp.id >= (int)Project::Component::TABLE.size()
+      || Project::Component::TABLE[comp.id].funcBuild != nullptr;
+  };
+
   std::vector<Project::Component::Entry*> compList{};
   for (auto &comp : srcObj->components) {
     PropScope::Path compPath(comp.uuid);
-    if (!comp.enabled.resolve(obj)) continue;
+    if (!comp.enabled.resolve(obj) || !isBuilt(comp)) continue;
     compList.push_back(&comp);
   }
 
   if(srcObj != &obj) {
     for (auto &comp : obj.components) {
       PropScope::Path compPath(comp.uuid);
-      if (!comp.enabled.resolve(obj)) continue;
+      if (!comp.enabled.resolve(obj) || !isBuilt(comp)) continue;
       compList.push_back(&comp);
     }
   }

@@ -155,6 +155,8 @@ add_executable(pyrite64 src/main.cpp
         src/editor/audioPreview.cpp
         src/editor/undoRedo.h
         src/editor/undoRedo.cpp
+        src/editor/brushTools.h
+        src/editor/brushTools.cpp
         src/editor/selectionUtils.h
         src/editor/selectionUtils.cpp
         src/editor/transformUtils.h
@@ -241,6 +243,10 @@ add_executable(pyrite64 src/main.cpp
         src/renderer/object.cpp
         src/utils/meshGen.h
         src/utils/meshGen.cpp
+        src/utils/brushGeo.h
+        src/utils/brushGeo.cpp
+        src/utils/glbWriter.h
+        src/utils/glbWriter.cpp
         src/project/component/types/compModel.cpp
         src/renderer/pipeline.h
         src/renderer/pipeline.cpp
@@ -284,6 +290,7 @@ add_executable(pyrite64 src/main.cpp
         src/project/component/types/compConstraint.cpp
         src/project/component/types/compCulling.cpp
         src/project/component/types/compSurface.cpp
+        src/project/component/types/compBrush.cpp
         src/editor/pages/parts/nodeEditor.cpp
         src/project/component/shared/materialInstance.cpp
         src/project/component/shared/meshFilter.cpp
@@ -377,10 +384,14 @@ if(PYRITE64_BUILD_TESTS)
         tests/main.cpp
         tests/codeParser.cpp
         tests/layer.cpp
+        tests/brushGeo.cpp
         src/utils/codeParser.cpp
         src/utils/logger.cpp
+        src/utils/brushGeo.cpp
+        src/utils/glbWriter.cpp
     )
-    target_include_directories(pyrite64_tests PRIVATE src vendored/doctest vendored/glm vendored/SHA256/include)
+    target_include_directories(pyrite64_tests PRIVATE src vendored/doctest vendored/glm vendored/SHA256/include
+        vendored/tiny3d/tools/gltf_importer/src/lib)
     add_test(NAME pyrite64_tests COMMAND pyrite64_tests)
 endif()
 

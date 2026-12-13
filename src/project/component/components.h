@@ -12,6 +12,7 @@
 #include "../../build/sceneContext.h"
 #include "../../utils/aabb.h"
 #include "../../utils/prop.h"
+#include "../../utils/brushGeo.h"
 #include "glm/vec3.hpp"
 #include "glm/gtc/quaternion.hpp"
 
@@ -116,6 +117,7 @@ namespace Project::Component
   MAKE_COMP(AnimModel)
   MAKE_COMP(CharBody)
   MAKE_COMP(Surface)
+  MAKE_COMP(Brush)
 
   /**
    * Model matrix mapping a model's quantized vertex units to world meters.
@@ -170,6 +172,16 @@ namespace Project::Component
     void setModel(Entry &entry, uint64_t modelUUID);
   }
 
+  namespace CollMesh
+  {
+    /**
+     * Assigns a 3D model asset to a Collision-Mesh component.
+     * @param entry Collision-Mesh component entry to update.
+     * @param modelUUID UUID of the 3D model asset.
+     */
+    void setModel(Entry &entry, uint64_t modelUUID);
+  }
+
   namespace AnimModel
   {
     /**
@@ -178,6 +190,18 @@ namespace Project::Component
      * @param modelUUID UUID of the 3D model asset.
      */
     void setModel(Entry &entry, uint64_t modelUUID);
+  }
+
+  namespace Brush
+  {
+    /// Sanitized shape parameters of a Brush component
+    Utils::BrushGeo::Params getParams(Object &obj, Entry &entry);
+    /// Surface per face slot of a Brush component
+    const std::vector<Utils::BrushGeo::FaceSurface>& getFaces(Entry &entry);
+    /// Authored size (resolved through prefab overrides), editable
+    glm::vec3& getSize(Object &obj, Entry &entry);
+    /// Changes the shape, keeps the existing face settings where possible
+    void setShape(Entry &entry, int shape);
   }
 
   constexpr std::array TABLE{
@@ -396,6 +420,19 @@ namespace Project::Component
       .funcDeserialize = AudioListener::deserialize,
       .funcBuild = AudioListener::build,
       .funcGetAABB = nullptr
+    },
+    CompInfo{
+      .id = 16,
+      .icon = ICON_MDI_CUBE_SCAN " ",
+      .name = "Brush (Blockout)",
+      .docSlug = "/manual/editor/components/brush",
+      .funcInit = Brush::init,
+      .funcDraw = Brush::draw,
+      .funcDraw3D = Brush::draw3D,
+      .funcSerialize = Brush::serialize,
+      .funcDeserialize = Brush::deserialize,
+      .funcBuild = nullptr, // editor-only, use "Bake Brushes" to get a model for the ROM
+      .funcGetAABB = Brush::getAABB
     },
   };
 

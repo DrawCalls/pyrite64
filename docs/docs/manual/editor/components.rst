@@ -28,3 +28,4 @@ Components
   components/surface
   components/code
   components/nodeGraph
+  components/brush
