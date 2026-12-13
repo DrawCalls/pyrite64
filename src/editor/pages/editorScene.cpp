@@ -10,6 +10,7 @@
 #include "../actions.h"
 #include "../undoRedo.h"
 #include "../selectionUtils.h"
+#include "../brushTools.h"
 #include "../../context.h"
 
 #define IMVIEWGUIZMO_IMPLEMENTATION 1
@@ -404,6 +405,8 @@ void Editor::Scene::draw()
     ImGui::PopStyleVar(1);
   }
 
+  BrushTools::drawBakePopup();
+
   if (projectSettingsOpen) {
     ImVec2 windowSize{600_px,400_px};
     auto screenSize = ImGui::GetMainViewport()->WorkSize;
@@ -479,6 +482,9 @@ void Editor::Scene::draw()
         if(ImGui::MenuItem(ICON_MDI_PLAY " Build & Run"))Actions::call(Actions::Type::PROJECT_BUILD, "run");
         if(ImGui::MenuItem(ICON_MDI_USB " Build & Upload to SC64"))Actions::call(Actions::Type::PROJECT_BUILD_SC64);
         ImGui::SetItemTooltip("Builds the ROM and boots it on a SummerCart64 connected over USB (sc64deployer)");
+        if(ImGui::MenuItem(ICON_MDI_CUBE_SCAN " Bake Brushes..."))BrushTools::openBakePopup();
+        ImGui::SetItemTooltip("Turns blockout brushes into a .glb model asset");
+        ImGui::Separator();
         if(ImGui::MenuItem(ICON_MDI_BROOM " Clean"))Actions::call(Actions::Type::PROJECT_CLEAN);
         ImGui::Separator();
         if(ImGui::MenuItem(ICON_MDI_MICROSOFT_VISUAL_STUDIO_CODE " VSCode Setup"))Actions::call(Actions::Type::PROJECT_GEN_VSCODE);

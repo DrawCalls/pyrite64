@@ -17,6 +17,7 @@
 #include "../utils/json.h"
 #include "../utils/proc.h"
 #include "undoRedo.h"
+#include "brushTools.h"
 #include "pages/editorScene.h"
 #include "pages/parts/migrationOverlay.h"
 //#include <stacktrace>
@@ -294,7 +295,12 @@ namespace Editor::Actions
       if (ctx.isBuildOrRunning())return false;
       if (!ctx.project)return false;
 
-      startBuild(arg);
+      // brushes are baked into their model first, the build starts once that went through
+      if (!Editor::BrushTools::bakeBeforeBuild([arg]() {
+        if (ctx.project && !ctx.isBuildOrRunning()) startBuild(arg);
+      })) {
+        startBuild(arg);
+      }
       return true;
     }).isAvailable = hasProject;
 

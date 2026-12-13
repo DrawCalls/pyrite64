@@ -23,6 +23,7 @@
 #include "../../transformUtils.h"
 #include "../../undoRedo.h"
 #include "../../selectionUtils.h"
+#include "../../brushTools.h"
 
 #include "../../../utils/logger.h"
 #include <cstdint>
@@ -459,6 +460,7 @@ nlohmann::json Editor::Viewport3D::saveState() const
     {"previewFog", previewFog},
     {"boundCam", boundCameraUUID},
     {"camRes", useCameraRes},
+    {"brushGrid", BrushTools::getGridSize()},
   };
 }
 
@@ -474,6 +476,7 @@ void Editor::Viewport3D::loadState(const nlohmann::json &j)
   previewFog = j.value("previewFog", previewFog);
   boundCameraUUID = j.value("boundCam", (uint64_t)0);
   useCameraRes = j.value("camRes", false);
+  BrushTools::setGridSize(j.value("brushGrid", BrushTools::getGridSize()));
 }
 
 bool Editor::Viewport3D::alignFocusedObjectToCamera()
@@ -585,6 +588,8 @@ void Editor::Viewport3D::onRenderPass(SDL_GPUCommandBuffer* cmdBuff, Renderer::S
   iterateObjects(rootObj, [&](Project::Object &obj, Project::Component::Entry *comp) {
     // Don't draw the camera we are looking through: its icon/frustum sits on the lens.
     if(boundCameraUUID && obj.uuid == boundCameraUUID) { hadDraw = false; return; }
+    // a model baked from brushes would overlap them, so it stays hidden in the editor
+    if(BrushTools::isHiddenInEditor(obj)) { hadDraw = false; return; }
     if(!comp)
     {
       if(!hadDraw) {
@@ -613,6 +618,7 @@ void Editor::Viewport3D::onRenderPass(SDL_GPUCommandBuffer* cmdBuff, Renderer::S
   iterateObjects(rootObj, [&](Project::Object &obj, Project::Component::Entry *comp) {
     if(!comp)return;
     if(boundCameraUUID && obj.uuid == boundCameraUUID)return;
+    if(BrushTools::isHiddenInEditor(obj))return;
     auto &def = Project::Component::TABLE[comp->id];
 
     // @TODO: use flag in component
@@ -1096,6 +1102,45 @@ void Editor::Viewport3D::draw()
   }
   ImGui::SetItemTooltip("Show %s Space", isTransWorld ? "Local" : "World");
 
+  // Builder brushes: add shapes, grid size and bake
+  ImGui::SameLine();
+  ImGui::SetCursorPosX(ImGui::GetCursorPosX() + 12_px);
+  if (ConnectedToggleButton(ICON_MDI_CUBE_SCAN, false, true, true, ImVec2(32_px,24_px))) {
+    ImGui::OpenPopup("##brushMenu");
+  }
+  ImGui::SetItemTooltip("Brushes (level blockout), grid: %gm", BrushTools::getGridSize());
+  if (ImGui::BeginPopup("##brushMenu"))
+  {
+    ImGui::TextDisabled("Add Brush (at view focus)");
+    for (int shape = 0; shape < Utils::BrushGeo::SHAPE_COUNT; ++shape) {
+      auto label = std::string{"  "} + Utils::BrushGeo::shapeName(shape);
+      if (ImGui::MenuItem(label.c_str())) {
+        BrushTools::createBrush(*scene, shape, camera.pivot);
+      }
+    }
+    ImGui::Separator();
+
+    constexpr float GRID_SIZES[] {0.0625f, 0.125f, 0.25f, 0.5f, 1.0f, 2.0f, 4.0f};
+    char gridLabel[32];
+    snprintf(gridLabel, sizeof(gridLabel), ICON_MDI_GRID " Grid: %gm", BrushTools::getGridSize());
+    if (ImGui::BeginMenu(gridLabel)) {
+      for (float size : GRID_SIZES) {
+        char label[32];
+        snprintf(label, sizeof(label), "%gm", size);
+        if (ImGui::MenuItem(label, nullptr, std::abs(size - BrushTools::getGridSize()) < 0.0001f)) {
+          BrushTools::setGridSize(size);
+        }
+      }
+      ImGui::EndMenu();
+    }
+    ImGui::SetItemTooltip("Snap for brush resizing (scale tool) and Ctrl-snapped moving");
+
+    ImGui::Separator();
+    if (ImGui::MenuItem(ICON_MDI_EXPORT " Bake Brushes...")) BrushTools::openBakePopup();
+    if (ImGui::MenuItem(ICON_MDI_EYE " Show All Brushes")) BrushTools::showAllBrushes(*scene);
+    ImGui::EndPopup();
+  }
+
   ImGui::SameLine();
   ImGui::SetCursorPosX(ImGui::GetCursorPosX() + 12_px);
 
@@ -1336,15 +1381,18 @@ void Editor::Viewport3D::draw()
 
   // Snap settings (per gizmo mode, Ctrl to enable) plus the Manipulate call, shared by both
   // selection paths below. Returns true while the gizmo is being dragged.
-  auto manipulateGizmo = [&](glm::mat4 &mat) -> bool {
-    glm::vec3 snap(0.1f); // 10cm
+  // 'bounds' (min xyz, max xyz in local space) adds box resize handles, always snapped to the brush grid.
+  auto manipulateGizmo = [&](glm::mat4 &mat, const float *bounds = nullptr) -> bool {
+    glm::vec3 snap(BrushTools::getGridSize());
     if (gizmoOp == 1) snap = glm::vec3(90.0f / 4.0f);
     else if (gizmoOp == 2) snap = glm::vec3(0.125f);
+    glm::vec3 boundsSnap(BrushTools::getGridSize());
     bool isSnap = ImGui::IsKeyDown(ImGuiKey_LeftCtrl) || ImGui::IsKeyDown(ImGuiKey_RightCtrl);
     return ImGuizmo::Manipulate(
       glm::value_ptr(uniGlobal.cameraMat), glm::value_ptr(uniGlobal.projMat),
       GIZMO_OPS[gizmoOp], isTransWorld ? ImGuizmo::MODE::WORLD : ImGuizmo::MODE::LOCAL,
-      glm::value_ptr(mat), nullptr, isSnap ? glm::value_ptr(snap) : nullptr);
+      glm::value_ptr(mat), nullptr, isSnap ? glm::value_ptr(snap) : nullptr,
+      bounds, bounds ? glm::value_ptr(boundsSnap) : nullptr);
   };
 
   // Nested prefab object selected: dedicated gizmo that writes a transform override on
@@ -1434,7 +1482,7 @@ void Editor::Viewport3D::draw()
       glm::mat4 oldGizmoMat = gizmoMat;
 
       // Grid snap for the absolute-snap shortcut below (the gizmo's own snap is in the helper).
-      glm::vec3 snap(0.1f); // 10cm
+      glm::vec3 snap(BrushTools::getGridSize());
       if (gizmoOp == 1) snap = glm::vec3(90.0f / 4.0f);
       else if (gizmoOp == 2) snap = glm::vec3(0.125f);
       bool isOnlySelf = ImGui::IsKeyDown(ImGuiKey_LeftShift);
@@ -1449,7 +1497,19 @@ void Editor::Viewport3D::draw()
         obj->pos.resolve(obj->propOverrides) = pos;
       }
 
-      if(manipulateGizmo(gizmoMat)) {
+      // Brushes get Hammer-style resize handles on their box in scale mode
+      float brushBounds[6]{};
+      const float *boundsPtr = nullptr;
+      if (!isMultiSelect && gizmoOp == 2) {
+        if (auto brushComp = BrushTools::getBrushComp(*obj)) {
+          glm::vec3 half = Project::Component::Brush::getParams(*obj, *brushComp).size * 0.5f;
+          brushBounds[0] = -half.x; brushBounds[1] = -half.y; brushBounds[2] = -half.z;
+          brushBounds[3] =  half.x; brushBounds[4] =  half.y; brushBounds[5] =  half.z;
+          boundsPtr = brushBounds;
+        }
+      }
+
+      if(manipulateGizmo(gizmoMat, boundsPtr)) {
         gizmoTransformActive = true;
 
         if (!isMultiSelect) {
@@ -1605,6 +1665,10 @@ void Editor::Viewport3D::draw()
 
   // If the gizmo was active but is no longer being used, end the transform snapshot
   if (gizmoTransformActive && (!ImGuizmo::IsUsing() || !obj)) {
+    // brushes keep unit scale, a scaled/resized brush gets the scale moved into its size
+    for (auto *selObj : Editor::SelectionUtils::collectSelectedObjects(*scene)) {
+      if (auto target = scene->getObjectByUUID(selObj->uuid)) BrushTools::foldScale(*target);
+    }
     UndoRedo::getHistory().markChanged("Transform Object");
     gizmoTransformActive = false;
   }

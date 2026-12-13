@@ -232,4 +232,10 @@ namespace Project::Component::CollMesh
     return static_cast<const Data*>(entry.data.get())->modelUUID.value;
   }
 
+  void setModel(Entry &entry, uint64_t modelUUID) {
+    Data &data = *static_cast<Data*>(entry.data.get());
+    data.modelUUID.value = modelUUID;
+    data.obj3D.removeMesh();
+  }
+
 }
