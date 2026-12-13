@@ -47,6 +47,8 @@ void Editor::Preferences::load()
     showRotAsEuler = doc.value("showRotAsEuler", DEF.showRotAsEuler);
     mouseWheelModifiesSpeed = doc.value("mouseWheelModifiesSpeed", DEF.mouseWheelModifiesSpeed);
     viewportLockMode = doc.value("viewportLockMode", DEF.viewportLockMode);
+    pathSC64Deployer = doc.value("pathSC64Deployer", DEF.pathSC64Deployer);
+    sc64UploadArgs = doc.value("sc64UploadArgs", DEF.sc64UploadArgs);
     colliderColor = DEF.colliderColor;
     if (doc.contains("colliderColor")
         && doc["colliderColor"].is_array()
@@ -89,6 +91,8 @@ void Editor::Preferences::save()
     .set("showRotAsEuler", showRotAsEuler)
     .set("mouseWheelModifiesSpeed", mouseWheelModifiesSpeed)
     .set("viewportLockMode", viewportLockMode)
+    .set("pathSC64Deployer", pathSC64Deployer)
+    .set("sc64UploadArgs", sc64UploadArgs)
     .set("colliderColor", nlohmann::json::array({
       colliderColor.r, colliderColor.g, colliderColor.b
     }))
