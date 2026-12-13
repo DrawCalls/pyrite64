@@ -291,6 +291,7 @@ add_executable(pyrite64 src/main.cpp
         src/project/component/types/compCulling.cpp
         src/project/component/types/compSurface.cpp
         src/project/component/types/compBrush.cpp
+        src/project/component/types/compBrushBake.cpp
         src/editor/pages/parts/nodeEditor.cpp
         src/project/component/shared/materialInstance.cpp
         src/project/component/shared/meshFilter.cpp

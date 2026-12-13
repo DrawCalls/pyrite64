@@ -588,6 +588,8 @@ void Editor::Viewport3D::onRenderPass(SDL_GPUCommandBuffer* cmdBuff, Renderer::S
   iterateObjects(rootObj, [&](Project::Object &obj, Project::Component::Entry *comp) {
     // Don't draw the camera we are looking through: its icon/frustum sits on the lens.
     if(boundCameraUUID && obj.uuid == boundCameraUUID) { hadDraw = false; return; }
+    // a model baked from brushes would overlap them, so it stays hidden in the editor
+    if(BrushTools::isHiddenInEditor(obj)) { hadDraw = false; return; }
     if(!comp)
     {
       if(!hadDraw) {
@@ -616,6 +618,7 @@ void Editor::Viewport3D::onRenderPass(SDL_GPUCommandBuffer* cmdBuff, Renderer::S
   iterateObjects(rootObj, [&](Project::Object &obj, Project::Component::Entry *comp) {
     if(!comp)return;
     if(boundCameraUUID && obj.uuid == boundCameraUUID)return;
+    if(BrushTools::isHiddenInEditor(obj))return;
     auto &def = Project::Component::TABLE[comp->id];
 
     // @TODO: use flag in component

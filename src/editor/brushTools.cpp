@@ -7,6 +7,7 @@
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <map>
 #include <tuple>
 
@@ -36,6 +37,7 @@ namespace Editor::BrushTools
     bool bakePopupRequested{false};
     BakeSettings bakeSettings{};
     char bakeNameBuf[128]{"blockout"};
+    bool bakeNameEdited{false};
 
     struct BrushRef
     {
@@ -75,17 +77,38 @@ namespace Editor::BrushTools
       return glm::pow(glm::clamp(c, 0.0f, 1.0f), glm::vec3{2.2f});
     }
 
-    Project::Object* findObjectWithModel(Project::Object &obj, uint64_t modelUUID)
+    // objects marked as bake output (optionally only the one for 'name')
+    void collectOutputs(Project::Object &obj, std::vector<std::pair<Project::Object*, Project::Component::Entry*>> &out)
     {
       for(auto &comp : obj.components) {
-        if(comp.id == COMP_ID_MODEL && Project::Component::TABLE[comp.id].funcGetModelUUID(comp) == modelUUID) {
-          return &obj;
+        if(comp.id == COMP_ID_BRUSH_BAKE) {
+          out.push_back({&obj, &comp});
+          break;
         }
       }
-      for(auto &child : obj.children) {
-        if(auto res = findObjectWithModel(*child, modelUUID))return res;
+      for(auto &child : obj.children)collectOutputs(*child, out);
+    }
+
+    Project::Object* findOutputObject(Project::Object &root, const std::string &name, uint64_t modelUUID)
+    {
+      std::vector<std::pair<Project::Object*, Project::Component::Entry*>> outputs{};
+      collectOutputs(root, outputs);
+      for(auto &[obj, comp] : outputs) {
+        if(sanitizeName(Project::Component::BrushBake::getBakeName(*comp)) == name)return obj;
       }
-      return nullptr;
+      // older bakes without a marker: an object using the model
+      std::function<Project::Object*(Project::Object&)> findModel = [&](Project::Object &obj) -> Project::Object* {
+        for(auto &comp : obj.components) {
+          if(comp.id == COMP_ID_MODEL && Project::Component::TABLE[comp.id].funcGetModelUUID(comp) == modelUUID) {
+            return &obj;
+          }
+        }
+        for(auto &child : obj.children) {
+          if(auto res = findModel(*child))return res;
+        }
+        return nullptr;
+      };
+      return findModel(root);
     }
 
     glm::vec3 defaultSize(int shape) {
@@ -148,7 +171,24 @@ namespace Editor::BrushTools
     return true;
   }
 
-  BakeResult bake(Project::Scene &scene, const BakeSettings &settings)
+  std::string defaultBakeName(Project::Scene &scene)
+  {
+    auto name = sanitizeName(scene.getName());
+    std::replace(name.begin(), name.end(), '/', '_');
+    return "blockout/" + (name.empty() ? std::string{"scene"} : name);
+  }
+
+  bool isHiddenInEditor(Project::Object &obj)
+  {
+    for(auto &comp : obj.components) {
+      if(comp.id == COMP_ID_BRUSH_BAKE) {
+        return comp.enabled.value && !Project::Component::BrushBake::isShownInEditor(comp);
+      }
+    }
+    return false;
+  }
+
+  BakeResult bake(Project::Scene &scene, const BakeSettings &settings, std::function<void()> onDone)
   {
     BakeResult res{};
     if(!ctx.project) {
@@ -201,8 +241,9 @@ namespace Editor::BrushTools
       }
     }
 
-    // pivot at the bottom center, on the grid, so the model is easy to place
-    glm::vec3 origin{snap((bbMin.x + bbMax.x) * 0.5f), snap(bbMin.y), snap((bbMin.z + bbMax.z) * 0.5f)};
+    // world space: the model lines up with the brushes and with the level in Blender,
+    // and re-bakes never need to move the placed object
+    glm::vec3 origin{0.0f};
 
     // one material per texture + color (shows up nicely in Blender, colors also go into vertex colors)
     using MatKey = std::tuple<uint64_t, uint8_t, uint8_t, uint8_t, uint8_t>;
@@ -296,44 +337,90 @@ namespace Editor::BrushTools
     }
     Utils::Logger::log(res.message);
 
-    if(settings.disableBrushes) {
-      for(auto &b : brushes)b.comp->enabled.value = false;
-    }
-
     // asset reload frees GPU resources, so do it (and the placement) between frames
     auto *scenePtr = &scene;
     std::string pathStr = res.path;
     bool placeObject = settings.placeObject;
     bool addCollision = settings.addCollision;
-    std::string objName = mesh.name;
-    ctx.deferAction([scenePtr, pathStr, origin, placeObject, addCollision, objName]()
+    bool autoBake = !settings.selectedOnly;
+    std::string objName = "Blockout (" + mesh.name + ")";
+    ctx.deferAction([scenePtr, pathStr, placeObject, addCollision, autoBake, objName, name, onDone]()
     {
       auto &assets = ctx.project->getAssets();
       assets.reload();
       auto entry = assets.getByPath(pathStr);
       if(!entry) {
         Noti::add(Noti::Type::ERROR, "Baked model was not picked up by the asset manager");
-        return;
+      } else if(placeObject) {
+        uint64_t uuid = entry->getUUID();
+        if(!findOutputObject(scenePtr->getRootObject(), name, uuid))
+        {
+          auto obj = scenePtr->addModelObject(uuid);
+          if(obj) {
+            obj->name = objName;
+            obj->pos.value = {0.0f, 0.0f, 0.0f};
+            if(addCollision) {
+              obj->addComponent(COMP_ID_COLL_MESH);
+              Project::Component::CollMesh::setModel(obj->components.back(), uuid);
+            }
+            obj->addComponent(COMP_ID_BRUSH_BAKE);
+            Project::Component::BrushBake::setBakeName(obj->components.back(), name);
+            Project::Component::BrushBake::setAutoBake(obj->components.back(), autoBake);
+            UndoRedo::getHistory().markChanged("Bake Brushes");
+          }
+        }
       }
-      if(!placeObject)return;
-
-      uint64_t uuid = entry->getUUID();
-      if(findObjectWithModel(scenePtr->getRootObject(), uuid))return; // re-bake, already placed
-
-      auto obj = scenePtr->addModelObject(uuid);
-      if(!obj)return;
-      obj->name = objName;
-      obj->pos.value = origin;
-      if(addCollision) {
-        obj->addComponent(COMP_ID_COLL_MESH);
-        Project::Component::CollMesh::setModel(obj->components.back(), uuid);
-      }
-      ctx.setObjectSelection(obj->uuid);
-      UndoRedo::getHistory().markChanged("Bake Brushes");
+      if(onDone)onDone();
     });
 
-    UndoRedo::getHistory().markChanged("Bake Brushes");
     return res;
+  }
+
+  bool bakeBeforeBuild(std::function<void()> continueBuild)
+  {
+    if(!ctx.project)return false;
+    auto scene = ctx.project->getScenes().getLoadedScene();
+    if(!scene)return false;
+
+    std::vector<BrushRef> brushes{};
+    collectBrushes(scene->getRootObject(), false, false, brushes);
+    if(brushes.empty())return false;
+
+    std::vector<std::pair<Project::Object*, Project::Component::Entry*>> outputs{};
+    collectOutputs(scene->getRootObject(), outputs);
+
+    std::vector<std::string> names{};
+    if(outputs.empty()) {
+      names.push_back(defaultBakeName(*scene)); // first build with brushes: bake + place once
+    } else {
+      for(auto &[obj, comp] : outputs) {
+        if(comp->enabled.value && Project::Component::BrushBake::isAutoBake(*comp)) {
+          names.push_back(Project::Component::BrushBake::getBakeName(*comp));
+        }
+      }
+    }
+    if(names.empty())return false;
+
+    Utils::Logger::log("Baking brushes before build...");
+    bool anyBaked = false;
+    for(size_t i=0; i<names.size(); ++i) {
+      BakeSettings settings{};
+      settings.name = names[i];
+      bool isLast = i == names.size() - 1;
+      // the build itself starts after the last bake's reload/placement went through
+      auto res = bake(*scene, settings, isLast ? continueBuild : std::function<void()>{});
+      if(!res.success) {
+        Utils::Logger::log("Brush bake failed: " + res.message, Utils::Logger::LEVEL_ERROR);
+        if(isLast && anyBaked) {
+          ctx.deferAction(continueBuild);
+          return true;
+        }
+        if(isLast)return false;
+      } else {
+        anyBaked = true;
+      }
+    }
+    return true;
   }
 
   void openBakePopup()
@@ -351,6 +438,9 @@ namespace Editor::BrushTools
         std::vector<BrushRef> sel{};
         collectBrushes(scene->getRootObject(), true, false, sel);
         bakeSettings.selectedOnly = !sel.empty();
+        if(!bakeNameEdited) {
+          snprintf(bakeNameBuf, sizeof(bakeNameBuf), "%s", defaultBakeName(*scene).c_str());
+        }
       }
       ImGui::OpenPopup(POPUP_ID);
     }
@@ -367,11 +457,13 @@ namespace Editor::BrushTools
 
     ImGui::TextWrapped("Writes the brushes into a .glb model in the assets folder. "
       "It builds into the ROM like any model and can be opened in Blender. "
-      "Baking again with the same name updates the model.");
+      "Baking again with the same name updates the model. "
+      "The brushes stay in place for further iteration, the placed model is hidden in the viewport "
+      "and re-baked automatically on every build.");
     ImGui::Separator();
 
     ImGui::SetNextItemWidth(220);
-    ImGui::InputText("File name", bakeNameBuf, sizeof(bakeNameBuf));
+    if(ImGui::InputText("File name", bakeNameBuf, sizeof(bakeNameBuf)))bakeNameEdited = true;
     ImGui::TextDisabled("-> assets/%s.glb", sanitizeName(bakeNameBuf).c_str());
 
     int scope = bakeSettings.selectedOnly ? 1 : 0;
@@ -384,7 +476,6 @@ namespace Editor::BrushTools
     ImGui::BeginDisabled(!bakeSettings.placeObject);
     ImGui::Checkbox("Add Collision-Mesh", &bakeSettings.addCollision);
     ImGui::EndDisabled();
-    ImGui::Checkbox("Hide brushes after baking", &bakeSettings.disableBrushes);
 
     std::vector<BrushRef> brushes{};
     collectBrushes(scene->getRootObject(), bakeSettings.selectedOnly, false, brushes);

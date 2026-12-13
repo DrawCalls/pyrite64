@@ -118,6 +118,7 @@ namespace Project::Component
   MAKE_COMP(CharBody)
   MAKE_COMP(Surface)
   MAKE_COMP(Brush)
+  MAKE_COMP(BrushBake)
 
   /**
    * Model matrix mapping a model's quantized vertex units to world meters.
@@ -202,6 +203,16 @@ namespace Project::Component
     glm::vec3& getSize(Object &obj, Entry &entry);
     /// Changes the shape, keeps the existing face settings where possible
     void setShape(Entry &entry, int shape);
+  }
+
+  /// Marks an object whose model is baked from the scene's brushes (editor-only)
+  namespace BrushBake
+  {
+    const std::string& getBakeName(Entry &entry);
+    void setBakeName(Entry &entry, const std::string &name);
+    bool isAutoBake(Entry &entry);
+    void setAutoBake(Entry &entry, bool autoBake);
+    bool isShownInEditor(Entry &entry);
   }
 
   constexpr std::array TABLE{
@@ -433,6 +444,18 @@ namespace Project::Component
       .funcDeserialize = Brush::deserialize,
       .funcBuild = nullptr, // editor-only, use "Bake Brushes" to get a model for the ROM
       .funcGetAABB = Brush::getAABB
+    },
+    CompInfo{
+      .id = 17,
+      .icon = ICON_MDI_CUBE_SEND " ",
+      .name = "Brush Bake Output",
+      .docSlug = "/manual/editor/components/brush",
+      .funcInit = BrushBake::init,
+      .funcDraw = BrushBake::draw,
+      .funcSerialize = BrushBake::serialize,
+      .funcDeserialize = BrushBake::deserialize,
+      .funcBuild = nullptr, // editor-only marker
+      .funcGetAABB = nullptr
     },
   };
 

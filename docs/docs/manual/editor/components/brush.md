@@ -40,13 +40,28 @@ Pick a single face or "All Faces" to edit. With "All Faces", only the value you 
 
 ## Baking
 
-**Build > Bake Brushes...** (or the viewport brush menu) writes all, or only the selected, brushes into
-`assets/<name>.glb`. Baking again with the same name updates the existing model.
+Brushes are turned into a model ("baked") so they can be played in the ROM, with collision.
+The brushes themselves always stay in the scene, so you can keep moving them around.
 
+**Bake on build:** when you build (or Build & Run / Upload to SC64) a scene with brushes, they are baked automatically first.
+The first time, this creates `assets/blockout/<scene>.glb` and places a "Blockout" object with a static Model,
+a Collision-Mesh and a **Brush Bake Output** component. After that, every build re-bakes into the same model.
+So the loop is simply: move brushes, press Build & Run.
+
+**Manual bake:** **Build > Bake Brushes...** (or the viewport brush menu) bakes all, or only the selected,
+brushes into `assets/<name>.glb`, e.g. to get a file for Blender without building.
+
+- The model is in world space (pivot at the world origin), so it lines up with the brushes and with your level in Blender.
 - All brushes are merged into one mesh, with one material per texture and color.
-- The model's pivot is at the bottom center of all brushes, snapped to the grid.
-- Optionally an object with a static Model and a Collision-Mesh is placed in the scene (only the first time).
-- Optionally the baked brushes are hidden. "Show All Brushes" in the viewport brush menu brings them back.
+- Baking again with the same name updates the existing model, the placed object is only created once.
+
+### Brush Bake Output
+
+| Option | Description |
+|--------|-------------|
+| **Bake on Build** | Re-bake the scene's brushes into this model before every build. Off for bakes of selected brushes only. |
+| **Show in Editor** | Off by default: the baked model is hidden in the viewport so it doesn't overlap the brushes (it is still built into the ROM). |
+| **Bake Now** | Re-bakes immediately. |
 
 The `.glb` contains fast64 material data, so it imports directly into Pyrite64.
 When you refine it in Blender, set up fast64 materials before exporting again
