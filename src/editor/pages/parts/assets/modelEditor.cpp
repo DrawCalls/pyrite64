@@ -7,12 +7,13 @@
 #include "libdragon.h"
 #include "ccMapping.h"
 #include "textureEditor.h"
+#include "../../../modelPreview.h"
 #include "../../../../context.h"
 #include "../../../imgui/helper.h"
 
 namespace
 {
-  ImVec2 DEF_WIN_SIZE{400, 400};
+  ImVec2 DEF_WIN_SIZE{420, 640};
 
   constexpr auto Z_MODES = "None\0Read\0Write\0Read+Write\0";
   constexpr auto AA_MODES = "None\0Standard\0Reduced\0";
@@ -108,6 +109,57 @@ namespace
   }
 }
 
+Editor::ModelEditor::ModelEditor(uint64_t assetUUID)
+  : assetUUID(assetUUID), preview{std::make_unique<ModelPreview>(assetUUID)}
+{}
+
+Editor::ModelEditor::~ModelEditor() = default;
+
+void Editor::ModelEditor::drawPreview(const Project::AssetManagerEntry &model)
+{
+  if(!ImGui::CollapsingHeader("Preview", ImGuiTreeNodeFlags_DefaultOpen))return;
+
+  ImGui::Checkbox("Wireframe", &preview->wireframe);
+  ImGui::SameLine();
+
+  // Pick a material to isolate, the others are then only drawn as a wireframe.
+  // Hovering a material header below does the same temporarily.
+  if(!pinnedMat.empty() && !model.model.materials.contains(pinnedMat))pinnedMat.clear();
+  ImGui::SetNextItemWidth(std::max(80_px, ImGui::GetContentRegionAvail().x - 60_px));
+  if(ImGui::BeginCombo("##Show", pinnedMat.empty() ? "All materials" : pinnedMat.c_str()))
+  {
+    if(ImGui::Selectable("All materials", pinnedMat.empty()))pinnedMat.clear();
+    for(auto &entry : model.model.materials) {
+      if(ImGui::Selectable(entry.first.c_str(), pinnedMat == entry.first))pinnedMat = entry.first;
+    }
+    ImGui::EndCombo();
+  }
+  ImGui::SetItemTooltip("Highlight one material, the rest is drawn as a wireframe.\n"
+    "Hovering a material header below highlights it too.");
+  ImGui::SameLine();
+  if(ImGui::Button(ICON_MDI_UNDO_VARIANT "##Reset"))preview->resetView();
+  ImGui::SetItemTooltip("Reset view");
+
+  float avail = ImGui::GetContentRegionAvail().x;
+  if(previewHeight <= 0.0f)previewHeight = std::clamp(avail * 0.75f, 120_px, 320_px);
+  preview->draw(previewHeight);
+
+  // drag handle below the image to resize the preview
+  ImGui::InvisibleButton("##PreviewResize", {avail, 6_px});
+  if(ImGui::IsItemHovered() || ImGui::IsItemActive())ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeNS);
+  if(ImGui::IsItemActive()) {
+    previewHeight = std::clamp(previewHeight + ImGui::GetIO().MouseDelta.y, 80_px, 1200_px);
+  }
+  {
+    ImVec2 rMin = ImGui::GetItemRectMin();
+    ImVec2 rMax = ImGui::GetItemRectMax();
+    float cy = (rMin.y + rMax.y) * 0.5f;
+    float cx = (rMin.x + rMax.x) * 0.5f;
+    ImGui::GetWindowDrawList()->AddLine({cx - 16_px, cy}, {cx + 16_px, cy},
+      ImGui::GetColorU32(ImGuiCol_TextDisabled), 2_px);
+  }
+}
+
 bool Editor::ModelEditor::draw(ImGuiID defDockId)
 {
   auto &assetManager = ctx.project->getAssets();
@@ -120,8 +172,12 @@ bool Editor::ModelEditor::draw(ImGuiID defDockId)
   ImGui::SetNextWindowPos({(screenSize.x - DEF_WIN_SIZE.x) / 2, (screenSize.y - DEF_WIN_SIZE.y) / 2}, ImGuiCond_FirstUseEver);
 
   bool isOpen = true;
-  ImGui::Begin(winName.c_str(), &isOpen);
+  bool isVisible = ImGui::Begin(winName.c_str(), &isOpen);
   ImGui::Text("Model: %s", model->name.c_str());
+
+  // skip when collapsed or closing (the preview is destroyed with this editor)
+  hoveredMat.clear();
+  if(isVisible && isOpen)drawPreview(*model);
 
   if(placeholderOverflow) {
     ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.35f, 1.0f),
@@ -148,6 +204,7 @@ bool Editor::ModelEditor::draw(ImGuiID defDockId)
     ImGui::PushID(label.c_str());
     ImGui::SetNextItemAllowOverlap();
     const bool matOpen = ImGui::CollapsingHeader(label.c_str(), ImGuiTreeNodeFlags_DefaultOpen);
+    if(ImGui::IsItemHovered())hoveredMat = entry.first;
     {
       const float helpSize = 19_px;
       ImGui::SameLine(ImGui::GetContentRegionMax().x - helpSize - 4_px);
@@ -384,6 +441,9 @@ bool Editor::ModelEditor::draw(ImGuiID defDockId)
     ImGui::PopID();
   }
   ImGui::End();
+
+  // the preview renders after the UI, so this frame's hover already applies
+  preview->setHighlightMaterial(hoveredMat.empty() ? pinnedMat : hoveredMat);
 
   // Assign placeholder slot indices, capped at the runtime slot limit.
   uint32_t slot = 0;
