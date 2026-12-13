@@ -8,8 +8,11 @@ kept in sync with upstream, with these editor improvements:
 - **Prefab preview**: see prefabs information and contained asset in a preview window. 
 - **SC64 upload**: send builds straight to a SummerCart64 via USB cable
 - **Viewport stats + wireframe**: on-screen scene stats and a wireframe view mode
+- **Model Viewer: open model viewer now shows the selected model and materials assigned to that model. 
 
-## In progress
-- Brush blockout tools (`brush-blockout` branch):  BSP Tool for quick prototyping of level geo for gameplay
+## Brush tools for level design
+- Brush blockout tools:  BSP Tool for quick prototyping of level geo for gameplay
 
 All credit for Pyrite64 itself goes to HailToDodongo.
+
+
