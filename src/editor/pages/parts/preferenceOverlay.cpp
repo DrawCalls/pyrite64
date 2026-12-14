@@ -75,6 +75,11 @@ bool Editor::PreferenceOverlay::draw()
     ImTable::add("Extra Upload Args");
     ImGui::InputTextWithHint("##sc64Args", "e.g. --direct", &ctx.prefs.sc64UploadArgs);
     ImGui::SetItemTooltip("Extra arguments passed to 'sc64deployer upload',\ne.g. --direct (skip bootloader) or --reboot.");
+
+    ImTable::add("SD Card Folder");
+    ImGui::InputTextWithHint("##sc64SdFolder", "/", &ctx.prefs.sc64SdFolder);
+    ImGui::SetItemTooltip("Folder on the SD card for Build & Copy to SC64 SD Card, e.g. / or /homebrew.\n"
+      "The folder must already exist on the card. An existing ROM with the same name is replaced.");
     ImTable::end();
   }
 
