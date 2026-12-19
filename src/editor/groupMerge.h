@@ -18,6 +18,9 @@ namespace Project { class Object; class Scene; }
  */
 namespace Editor::GroupMerge
 {
+  /// merged models go to assets/<MERGE_DIR>/
+  constexpr const char* MERGE_DIR = "Merged";
+
   enum class Mode
   {
     PER_MODEL = 0, // one merged object per model (identical textures + settings)
@@ -37,6 +40,7 @@ namespace Editor::GroupMerge
     std::vector<Project::Object*> objects{};
     uint32_t materialCount{0};  // distinct materials, each one draw on the N64
     uint32_t triCount{0};
+    bool hasCode{false};        // originals keep their Code component
   };
 
   struct Analysis
@@ -65,8 +69,11 @@ namespace Editor::GroupMerge
    * and removes/disables the originals. Undo restores the scene (the .glb files stay).
    * @return false + message on error
    */
+  /// File name (without .glb) for a merged set, 'name' is the user's base name
+  std::string outputName(const std::string &name, const Bucket &bucket, size_t bucketCount);
+
   bool merge(Project::Scene &scene, const std::vector<Project::Object*> &roots, uint32_t parentUUID,
-    const std::string &filePrefix, const Settings &settings, std::string &message);
+    const std::string &name, const Settings &settings, std::string &message);
 
   /// Popup for the children of a group object
   void openPopup(uint32_t groupUUID);
