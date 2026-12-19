@@ -409,8 +409,26 @@ namespace Editor::GroupMerge
       return p;
     }
 
+    // assets/<MERGE_DIR>, reusing an existing folder with different casing ("merged").
+    // Windows ignores the case on disk but the asset manager compares paths exactly.
+    std::string findMergeDir(const fs::path &assetDir)
+    {
+      std::error_code ec{};
+      for(auto &e : fs::directory_iterator(assetDir, ec)) {
+        if(!e.is_directory(ec))continue;
+        std::string name = e.path().filename().string();
+        std::string a = name, b = MERGE_DIR;
+        std::transform(a.begin(), a.end(), a.begin(), ::tolower);
+        std::transform(b.begin(), b.end(), b.begin(), ::tolower);
+        if(a == b)return name;
+      }
+      return MERGE_DIR;
+    }
+
     struct PlacedOutput
     {
+      uint64_t uuid{};
+      std::string dirName{};
       std::string path{};
       std::string name{};
       nlohmann::json compJson{};
@@ -460,7 +478,8 @@ namespace Editor::GroupMerge
     }
 
     auto &assets = ctx.project->getAssets();
-    fs::path outDir = fs::path{ctx.project->getPath()} / "assets" / MERGE_DIR;
+    std::string dirName = findMergeDir(fs::path{ctx.project->getPath()} / "assets");
+    fs::path outDir = fs::path{ctx.project->getPath()} / "assets" / dirName;
     std::error_code ec{};
     fs::create_directories(outDir, ec);
 
@@ -577,6 +596,8 @@ namespace Editor::GroupMerge
       Utils::FS::saveTextFile(filePath.string() + ".conf", conf.serialize());
 
       PlacedOutput out{};
+      out.uuid = conf.uuid;
+      out.dirName = dirName;
       out.path = filePath.string();
       out.name = build.bucket.label + " (merged x" + std::to_string(build.infos.size()) + ")";
       out.compJson = build.infos.front().compJson;
@@ -608,9 +629,17 @@ namespace Editor::GroupMerge
       std::vector<uint32_t> selection{};
       for(auto &out : outputs)
       {
-        auto entry = assets.getByPath(out.path);
+        // look up by the UUID we wrote into the .conf, paths can differ in casing/separators
+        auto entry = assets.getEntryByUUID(out.uuid);
+        if(!entry)entry = assets.getByPath(out.path);
         if(!entry) {
-          Noti::add(Noti::Type::ERROR, "Merged model was not picked up by the asset manager: " + out.path);
+          Noti::add(Noti::Type::ERROR, "Merged model was not picked up by the asset manager: " + out.path
+            + "\nThe original objects were left unchanged.");
+          continue;
+        }
+        if(entry->model.t3dm.models.empty()) {
+          Noti::add(Noti::Type::ERROR, "Merged model could not be imported (see Log): " + out.path
+            + "\nThe original objects were left unchanged.");
           continue;
         }
 
@@ -652,8 +681,8 @@ namespace Editor::GroupMerge
 
       if(!selection.empty())ctx.setObjectSelection(selection.front());
       // show the new model in the asset browser + inspector
-      if(auto first = outputs.empty() ? nullptr : assets.getByPath(outputs.front().path)) {
-        AssetsBrowser::focusAsset(first->getUUID(), std::string{"assets/"} + MERGE_DIR);
+      if(auto first = outputs.empty() ? nullptr : assets.getEntryByUUID(outputs.front().uuid)) {
+        AssetsBrowser::focusAsset(first->getUUID(), "assets/" + outputs.front().dirName);
       }
       UndoRedo::getHistory().markChanged("Merge Group");
     });
