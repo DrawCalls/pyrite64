@@ -28,6 +28,8 @@
 #include "../utils/logger.h"
 #include "imgui/notification.h"
 #include "undoRedo.h"
+#include "thumbnailCache.h"
+#include "pages/parts/assetsBrowser.h"
 
 #include "tiny3d/tools/gltf_importer/src/lib/cgltf.h"
 
@@ -39,10 +41,11 @@ namespace Editor::GroupMerge
   {
     constexpr int COMP_ID_MODEL = 1;
 
+    constexpr int COMP_ID_CODE = 0;
+
     // components that can move, animate or otherwise need the object to stay its own thing
     bool isDynamicComp(int id) {
       switch(id) {
-        case 0:  // Code
         case 3:  // Camera
         case 7:  // Constraint
         case 9:  // Node Graph
@@ -59,7 +62,7 @@ namespace Editor::GroupMerge
     std::vector<uint32_t> popupRoots{};
     uint32_t popupParentUUID{0};
     std::string popupTitle{};
-    std::string popupFilePrefix{};
+    char popupName[128]{};
     bool popupRequested{false};
     Settings popupSettings{};
     Analysis popupAnalysis{};
@@ -155,9 +158,21 @@ namespace Editor::GroupMerge
       }
       if(!json.value("meshFilter", std::string{}).empty())return skip("uses a Mesh Filter");
 
+      // Code stays on the original objects, so only objects running the same script(s) merge
+      std::vector<uint64_t> scripts{};
+      for(auto &comp : obj.components) {
+        if(comp.id != COMP_ID_CODE || !comp.enabled.value)continue;
+        auto codeJson = Project::Component::TABLE[COMP_ID_CODE].funcSerialize(comp);
+        scripts.push_back(codeJson.value("script", (uint64_t)0));
+      }
+      std::sort(scripts.begin(), scripts.end());
+
       auto matJson = json.value("material", nlohmann::json::object());
       std::string key = std::to_string(json.value("layerIdx", 0u)) + "|"
         + (json.value("culling", false) ? "c" : "-");
+
+      key += "|code";
+      for(auto s : scripts)key += ":" + std::to_string(s);
 
       if(mode == Mode::PER_MODEL) {
         key += "|" + std::to_string(modelUUID) + "|" + matJson.dump();
@@ -173,6 +188,7 @@ namespace Editor::GroupMerge
       auto &b = it->second;
       b.infos.push_back({&obj, modelComp, json, asset});
       b.bucket.objects.push_back(&obj);
+      if(!scripts.empty())b.bucket.hasCode = true;
       if(std::find(b.bucket.models.begin(), b.bucket.models.end(), modelUUID) == b.bucket.models.end()) {
         b.bucket.models.push_back(modelUUID);
         auto name = fs::path{asset->path}.stem().string();
@@ -424,8 +440,15 @@ namespace Editor::GroupMerge
     return analyzeInternal(roots, mode, nullptr);
   }
 
+  std::string outputName(const std::string &name, const Bucket &bucket, size_t bucketCount)
+  {
+    std::string base = sanitizeName(name.empty() ? bucket.label : name);
+    if(bucketCount <= 1)return base;
+    return base + "_" + sanitizeName(bucket.models.size() == 1 ? bucket.label : std::string{"all"});
+  }
+
   bool merge(Project::Scene &scene, const std::vector<Project::Object*> &roots, uint32_t parentUUID,
-    const std::string &filePrefix, const Settings &settings, std::string &message)
+    const std::string &name, const Settings &settings, std::string &message)
   {
     if(!ctx.project) { message = "No project loaded"; return false; }
 
@@ -437,7 +460,7 @@ namespace Editor::GroupMerge
     }
 
     auto &assets = ctx.project->getAssets();
-    fs::path outDir = fs::path{ctx.project->getPath()} / "assets" / "merged" / sanitizeName(scene.getName());
+    fs::path outDir = fs::path{ctx.project->getPath()} / "assets" / MERGE_DIR;
     std::error_code ec{};
     fs::create_directories(outDir, ec);
 
@@ -447,8 +470,7 @@ namespace Editor::GroupMerge
 
     for(auto &build : builds)
     {
-      std::string baseName = (filePrefix.empty() ? std::string{} : sanitizeName(filePrefix) + "_") + sanitizeName(
-        build.bucket.models.size() == 1 ? build.bucket.label : std::string{"all"});
+      std::string baseName = outputName(name, build.bucket, builds.size());
       fs::path filePath = uniquePath(outDir, baseName);
       fs::path fileDir = filePath.parent_path();
 
@@ -629,6 +651,10 @@ namespace Editor::GroupMerge
       }
 
       if(!selection.empty())ctx.setObjectSelection(selection.front());
+      // show the new model in the asset browser + inspector
+      if(auto first = outputs.empty() ? nullptr : assets.getByPath(outputs.front().path)) {
+        AssetsBrowser::focusAsset(first->getUUID(), std::string{"assets/"} + MERGE_DIR);
+      }
       UndoRedo::getHistory().markChanged("Merge Group");
     });
 
@@ -645,7 +671,7 @@ namespace Editor::GroupMerge
     for(auto &child : group->children)popupRoots.push_back(child->uuid);
     popupParentUUID = groupUUID;
     popupTitle = "the objects in '" + group->name + "'";
-    popupFilePrefix = group->name;
+    snprintf(popupName, sizeof(popupName), "%s", sanitizeName(group->name).c_str());
     popupRequested = true;
     popupDirty = true;
   }
@@ -667,7 +693,7 @@ namespace Editor::GroupMerge
     popupRoots.clear();
     for(auto obj : roots)popupRoots.push_back(obj->uuid);
     popupTitle = std::to_string(roots.size()) + " selected objects";
-    popupFilePrefix = (parent && parent->parent) ? parent->name : std::string{};
+    snprintf(popupName, sizeof(popupName), "%s", sanitizeName(roots.front()->name).c_str());
     popupRequested = true;
     popupDirty = true;
   }
@@ -692,9 +718,13 @@ namespace Editor::GroupMerge
     auto roots = resolveRoots(*scene, popupRoots);
 
     ImGui::TextWrapped("Merges the static models of %s into one object per set of identical objects. "
-      "The merged model is written to assets/merged/ and placed at 0,0,0, with each material drawn once "
-      "instead of once per object. Undo (Ctrl+Z) restores the originals.", popupTitle.c_str());
+      "The merged model is saved to assets/%s/ and placed at 0,0,0, with each material drawn once "
+      "instead of once per object. Undo (Ctrl+Z) restores the originals.", popupTitle.c_str(), MERGE_DIR);
     ImGui::Separator();
+
+    ImGui::SetNextItemWidth(260);
+    ImGui::InputText("Name", popupName, sizeof(popupName));
+    ImGui::SetItemTooltip("File name of the merged model (and the prefix if several get merged)");
 
     int mode = (int)popupSettings.mode;
     if(ImGui::RadioButton("Same model + textures", &mode, 0))popupDirty = true;
@@ -725,20 +755,53 @@ namespace Editor::GroupMerge
       ImGui::SameLine();
       ImGui::TextDisabled("(model draws %u -> %u)", an.drawsBefore, an.drawsAfter);
 
-      if(ImGui::BeginTable("merge", 4, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) {
-        ImGui::TableSetupColumn("Model");
+      bool anyCode = false;
+      constexpr float THUMB = 56.0f;
+      if(ImGui::BeginTable("merge", 5, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit)) {
+        ImGui::TableSetupColumn("Preview");
+        ImGui::TableSetupColumn("Model -> merged file", ImGuiTableColumnFlags_WidthStretch);
         ImGui::TableSetupColumn("Objects");
         ImGui::TableSetupColumn("Materials");
         ImGui::TableSetupColumn("Triangles");
         ImGui::TableHeadersRow();
-        for(auto &b : an.buckets) {
+        for(size_t i=0; i<an.buckets.size(); ++i) {
+          auto &b = an.buckets[i];
+          anyCode |= b.hasCode;
+          ImGui::PushID((int)i);
           ImGui::TableNextRow();
-          ImGui::TableNextColumn(); ImGui::TextUnformatted(b.label.c_str());
+          ImGui::TableNextColumn();
+          SDL_GPUTexture* thumb = (ctx.thumbnails && !b.models.empty())
+            ? ctx.thumbnails->getModelTexture(b.models.front()) : nullptr;
+          if(thumb) {
+            // hovering spins the turntable, same as in the asset browser
+            ImVec2 pos = ImGui::GetCursorScreenPos();
+            ImVec2 uv0{0,0}, uv1{1,1};
+            ctx.thumbnails->getScrubUV(pos, {pos.x + THUMB, pos.y + THUMB}, uv0, uv1);
+            ImGui::Image(ImTextureRef(thumb), {THUMB, THUMB}, uv0, uv1);
+          } else {
+            ImGui::Dummy({THUMB, THUMB});
+          }
+          ImGui::TableNextColumn();
+          ImGui::TextUnformatted(b.label.c_str());
+          if(b.hasCode) {
+            ImGui::SameLine();
+            ImGui::TextDisabled(ICON_MDI_LANGUAGE_CPP);
+            ImGui::SetItemTooltip("Same script on all of them, the originals keep it (see below)");
+          }
+          ImGui::TextDisabled(ICON_MDI_ARROW_RIGHT " assets/%s/%s.glb", MERGE_DIR,
+            outputName(popupName, b, an.buckets.size()).c_str());
           ImGui::TableNextColumn(); ImGui::Text("%d", (int)b.objects.size());
           ImGui::TableNextColumn(); ImGui::Text("%u", b.materialCount);
           ImGui::TableNextColumn(); ImGui::Text("%u", b.triCount);
+          ImGui::PopID();
         }
         ImGui::EndTable();
+      }
+
+      if(anyCode) {
+        ImGui::TextWrapped(ICON_MDI_INFORMATION_OUTLINE " Objects with code keep their Code component and position, "
+          "only their model moves into the merged object. The merged model itself is static: "
+          "code that moves, hides or swaps the model won't affect it.");
       }
     }
 
@@ -765,7 +828,7 @@ namespace Editor::GroupMerge
     ImGui::BeginDisabled(an.buckets.empty());
     if(ImGui::Button(ICON_MDI_VECTOR_COMBINE " Merge")) {
       std::string msg{};
-      bool ok = merge(*scene, roots, popupParentUUID, popupFilePrefix, popupSettings, msg);
+      bool ok = merge(*scene, roots, popupParentUUID, popupName, popupSettings, msg);
       Noti::add(ok ? Noti::Type::SUCCESS : Noti::Type::ERROR, msg);
       if(ok)ImGui::CloseCurrentPopup();
     }

@@ -24,6 +24,8 @@ using FileType = Project::FileType;
 namespace fs = std::filesystem;
 
 uint64_t Editor::AssetsBrowser::pendingPrefabFocusUUID{0};
+uint64_t Editor::AssetsBrowser::pendingAssetFocusUUID{0};
+std::string Editor::AssetsBrowser::pendingAssetFocusDir{};
 
 namespace
 {
@@ -105,6 +107,18 @@ void Editor::AssetsBrowser::draw() {
     searchFilter.clear();
     ctx.selAssetUUID = pendingPrefabFocusUUID;
     pendingPrefabFocusUUID = 0;
+    ImGui::makeTabVisible("Files");
+  }
+  if(pendingAssetFocusUUID) {
+    activeTab = TAB_IDX_ASSETS;
+    // tab folders are relative to assets/
+    std::string dir = normalizeDir(pendingAssetFocusDir);
+    if(dir == "assets")dir.clear();
+    else if(dir.starts_with("assets/"))dir = dir.substr(7);
+    tabDirs[TAB_IDX_ASSETS] = dir;
+    searchFilter.clear();
+    ctx.selAssetUUID = pendingAssetFocusUUID;
+    pendingAssetFocusUUID = 0;
     ImGui::makeTabVisible("Files");
   }
 
@@ -971,6 +985,11 @@ void Editor::AssetsBrowser::draw() {
 
 void Editor::AssetsBrowser::focusPrefab(uint64_t prefabUUID) {
   pendingPrefabFocusUUID = prefabUUID;
+}
+
+void Editor::AssetsBrowser::focusAsset(uint64_t assetUUID, const std::string &projectDir) {
+  pendingAssetFocusUUID = assetUUID;
+  pendingAssetFocusDir = projectDir;
 }
 
 void Editor::AssetsBrowser::showContextMenu(const std::string& path, bool showOpenItem) {
