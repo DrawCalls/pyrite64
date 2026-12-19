@@ -55,7 +55,11 @@ namespace Editor::GroupMerge
       }
     }
 
-    uint32_t popupGroupUUID{0};
+    // what the popup works on: a group (its children) or a multi-selection
+    std::vector<uint32_t> popupRoots{};
+    uint32_t popupParentUUID{0};
+    std::string popupTitle{};
+    std::string popupFilePrefix{};
     bool popupRequested{false};
     Settings popupSettings{};
     Analysis popupAnalysis{};
@@ -187,14 +191,14 @@ namespace Editor::GroupMerge
       return res;
     }
 
-    Analysis analyzeInternal(Project::Object &group, Mode mode, std::vector<BucketBuild> *buildsOut)
+    Analysis analyzeInternal(const std::vector<Project::Object*> &roots, Mode mode, std::vector<BucketBuild> *buildsOut)
     {
       Analysis res{};
       if(!ctx.project)return res;
 
       std::vector<std::string> order{};
       std::unordered_map<std::string, BucketBuild> buckets{};
-      for(auto &child : group.children)collect(*child, mode, order, buckets, res.skipped);
+      for(auto root : roots)collect(*root, mode, order, buckets, res.skipped);
 
       for(auto &key : order)
       {
@@ -398,16 +402,35 @@ namespace Editor::GroupMerge
     };
   }
 
-  Analysis analyze(Project::Object &group, Mode mode) {
-    return analyzeInternal(group, mode, nullptr);
+  std::vector<Project::Object*> resolveRoots(Project::Scene &scene, const std::vector<uint32_t> &uuids)
+  {
+    std::vector<Project::Object*> objs{};
+    for(auto uuid : uuids) {
+      if(auto obj = scene.getObjectByUUID(uuid))objs.push_back(obj.get());
+    }
+    // a selected object inside another selected one is already covered by its parent
+    std::vector<Project::Object*> res{};
+    for(auto obj : objs) {
+      bool covered = false;
+      for(auto p = obj->parent; p && !covered; p = p->parent) {
+        covered = std::find(objs.begin(), objs.end(), p) != objs.end();
+      }
+      if(!covered)res.push_back(obj);
+    }
+    return res;
   }
 
-  bool merge(Project::Scene &scene, Project::Object &group, const Settings &settings, std::string &message)
+  Analysis analyze(const std::vector<Project::Object*> &roots, Mode mode) {
+    return analyzeInternal(roots, mode, nullptr);
+  }
+
+  bool merge(Project::Scene &scene, const std::vector<Project::Object*> &roots, uint32_t parentUUID,
+    const std::string &filePrefix, const Settings &settings, std::string &message)
   {
     if(!ctx.project) { message = "No project loaded"; return false; }
 
     std::vector<BucketBuild> builds{};
-    auto analysis = analyzeInternal(group, settings.mode, &builds);
+    auto analysis = analyzeInternal(roots, settings.mode, &builds);
     if(builds.empty()) {
       message = "Nothing to merge: no two objects share the same model and settings";
       return false;
@@ -424,7 +447,7 @@ namespace Editor::GroupMerge
 
     for(auto &build : builds)
     {
-      std::string baseName = sanitizeName(group.name) + "_" + sanitizeName(
+      std::string baseName = (filePrefix.empty() ? std::string{} : sanitizeName(filePrefix) + "_") + sanitizeName(
         build.bucket.models.size() == 1 ? build.bucket.label : std::string{"all"});
       fs::path filePath = uniquePath(outDir, baseName);
       fs::path fileDir = filePath.parent_path();
@@ -549,15 +572,16 @@ namespace Editor::GroupMerge
 
     // asset reload frees GPU resources, so place the objects between frames
     auto *scenePtr = &scene;
-    uint32_t groupUUID = group.uuid;
     bool keepOriginals = settings.keepOriginals;
-    ctx.deferAction([scenePtr, groupUUID, outputs, keepOriginals]()
+    ctx.deferAction([scenePtr, parentUUID, outputs, keepOriginals]()
     {
       auto &assets = ctx.project->getAssets();
       assets.reload();
 
-      auto group = scenePtr->getObjectByUUID(groupUUID);
-      if(!group) return;
+      Project::Object *group = &scenePtr->getRootObject();
+      if(parentUUID) {
+        if(auto p = scenePtr->getObjectByUUID(parentUUID))group = p.get();
+      }
 
       std::vector<uint32_t> selection{};
       for(auto &out : outputs)
@@ -613,7 +637,37 @@ namespace Editor::GroupMerge
 
   void openPopup(uint32_t groupUUID)
   {
-    popupGroupUUID = groupUUID;
+    auto scene = ctx.project ? ctx.project->getScenes().getLoadedScene() : nullptr;
+    auto group = scene ? scene->getObjectByUUID(groupUUID) : nullptr;
+    if(!group)return;
+
+    popupRoots.clear();
+    for(auto &child : group->children)popupRoots.push_back(child->uuid);
+    popupParentUUID = groupUUID;
+    popupTitle = "the objects in '" + group->name + "'";
+    popupFilePrefix = group->name;
+    popupRequested = true;
+    popupDirty = true;
+  }
+
+  void openPopupForSelection()
+  {
+    auto scene = ctx.project ? ctx.project->getScenes().getLoadedScene() : nullptr;
+    if(!scene)return;
+    auto roots = resolveRoots(*scene, ctx.selObjectUUIDs);
+    if(roots.empty())return;
+
+    // merged object goes next to the selection (if it all shares one parent)
+    Project::Object *parent = roots.front()->parent;
+    for(auto obj : roots) {
+      if(obj->parent != parent) { parent = nullptr; break; }
+    }
+    popupParentUUID = (parent && parent->parent) ? parent->uuid : 0;
+
+    popupRoots.clear();
+    for(auto obj : roots)popupRoots.push_back(obj->uuid);
+    popupTitle = std::to_string(roots.size()) + " selected objects";
+    popupFilePrefix = (parent && parent->parent) ? parent->name : std::string{};
     popupRequested = true;
     popupDirty = true;
   }
@@ -630,16 +684,16 @@ namespace Editor::GroupMerge
     if(!ImGui::BeginPopupModal(POPUP_ID, nullptr, ImGuiWindowFlags_AlwaysAutoResize))return;
 
     auto scene = ctx.project ? ctx.project->getScenes().getLoadedScene() : nullptr;
-    auto group = scene ? scene->getObjectByUUID(popupGroupUUID) : nullptr;
-    if(!group) {
+    if(!scene) {
       ImGui::CloseCurrentPopup();
       ImGui::EndPopup();
       return;
     }
+    auto roots = resolveRoots(*scene, popupRoots);
 
-    ImGui::TextWrapped("Merges the static models below '%s' into one model per set of identical objects. "
+    ImGui::TextWrapped("Merges the static models of %s into one object per set of identical objects. "
       "The merged model is written to assets/merged/ and placed at 0,0,0, with each material drawn once "
-      "instead of once per object. Undo (Ctrl+Z) restores the originals.", group->name.c_str());
+      "instead of once per object. Undo (Ctrl+Z) restores the originals.", popupTitle.c_str());
     ImGui::Separator();
 
     int mode = (int)popupSettings.mode;
@@ -655,7 +709,7 @@ namespace Editor::GroupMerge
     if(ImGui::SmallButton(ICON_MDI_REFRESH " Check again"))popupDirty = true;
 
     if(popupDirty) {
-      popupAnalysis = analyze(*group, popupSettings.mode);
+      popupAnalysis = analyze(roots, popupSettings.mode);
       popupDirty = false;
     }
     auto &an = popupAnalysis;
@@ -711,7 +765,7 @@ namespace Editor::GroupMerge
     ImGui::BeginDisabled(an.buckets.empty());
     if(ImGui::Button(ICON_MDI_VECTOR_COMBINE " Merge")) {
       std::string msg{};
-      bool ok = merge(*scene, *group, popupSettings, msg);
+      bool ok = merge(*scene, roots, popupParentUUID, popupFilePrefix, popupSettings, msg);
       Noti::add(ok ? Noti::Type::SUCCESS : Noti::Type::ERROR, msg);
       if(ok)ImGui::CloseCurrentPopup();
     }

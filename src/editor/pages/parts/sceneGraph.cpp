@@ -938,6 +938,13 @@ namespace
             });
           }
 
+          if (ctx.selObjectUUIDs.size() > 1 && ctx.isObjectSelected(obj.uuid)) {
+            if (ImGui::MenuItem(ICON_MDI_VECTOR_COMBINE " Merge Selected into One Object...")) {
+              Editor::GroupMerge::openPopupForSelection();
+            }
+            ImGui::SetItemTooltip("Merges the selected objects that share a model into one object at 0,0,0");
+          }
+
           if (!obj.children.empty() && ImGui::MenuItem(ICON_MDI_VECTOR_COMBINE " Merge into One Draw Call...")) {
             Editor::GroupMerge::openPopup(obj.uuid);
           }

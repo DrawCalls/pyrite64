@@ -54,15 +54,23 @@ namespace Editor::GroupMerge
     bool keepOriginals{false}; // disable instead of delete
   };
 
-  Analysis analyze(Project::Object &group, Mode mode);
+  /// Selected/listed objects, without the ones already inside another listed object
+  std::vector<Project::Object*> resolveRoots(Project::Scene &scene, const std::vector<uint32_t> &uuids);
+
+  /// Checks the model objects in 'roots' (and below them)
+  Analysis analyze(const std::vector<Project::Object*> &roots, Mode mode);
 
   /**
    * Writes the merged .glb files and (deferred, between frames) places the merged objects
    * and removes/disables the originals. Undo restores the scene (the .glb files stay).
    * @return false + message on error
    */
-  bool merge(Project::Scene &scene, Project::Object &group, const Settings &settings, std::string &message);
+  bool merge(Project::Scene &scene, const std::vector<Project::Object*> &roots, uint32_t parentUUID,
+    const std::string &filePrefix, const Settings &settings, std::string &message);
 
+  /// Popup for the children of a group object
   void openPopup(uint32_t groupUUID);
+  /// Popup for the current multi-selection, the merged object goes next to it
+  void openPopupForSelection();
   void drawPopup();
 }
