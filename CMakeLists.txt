@@ -157,6 +157,8 @@ add_executable(pyrite64 src/main.cpp
         src/editor/undoRedo.cpp
         src/editor/brushTools.h
         src/editor/brushTools.cpp
+        src/editor/groupMerge.h
+        src/editor/groupMerge.cpp
         src/editor/selectionUtils.h
         src/editor/selectionUtils.cpp
         src/editor/transformUtils.h

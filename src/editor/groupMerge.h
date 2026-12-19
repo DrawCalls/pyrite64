@@ -1,0 +1,68 @@
+/**
+* @license MIT
+*/
+#pragma once
+#include <cstdint>
+#include <string>
+#include <vector>
+
+namespace Project { class Object; class Scene; }
+
+/**
+ * Merges the static models inside a group object into as few objects (and draw calls) as possible.
+ * The merged geometry is written in world space to a new .glb asset and placed at 0,0,0.
+ *
+ * Objects are first checked: only enabled, static Model objects without per-object
+ * differences can be merged. "Same model" mode merges each set of identical objects
+ * (same model, textures/material settings, draw-layer, culling) into one object.
+ */
+namespace Editor::GroupMerge
+{
+  enum class Mode
+  {
+    PER_MODEL = 0, // one merged object per model (identical textures + settings)
+    ALL = 1,       // everything into one object (materials still split into their own draws)
+  };
+
+  struct Skipped
+  {
+    Project::Object *obj{};
+    std::string reason{};
+  };
+
+  struct Bucket
+  {
+    std::string label{};        // model name(s)
+    std::vector<uint64_t> models{};
+    std::vector<Project::Object*> objects{};
+    uint32_t materialCount{0};  // distinct materials, each one draw on the N64
+    uint32_t triCount{0};
+  };
+
+  struct Analysis
+  {
+    std::vector<Bucket> buckets{};   // will be merged (2+ objects, or 1+ in ALL mode)
+    std::vector<Bucket> singles{};   // only one object, nothing to gain
+    std::vector<Skipped> skipped{};
+    uint32_t drawsBefore{0};
+    uint32_t drawsAfter{0};
+  };
+
+  struct Settings
+  {
+    Mode mode{Mode::PER_MODEL};
+    bool keepOriginals{false}; // disable instead of delete
+  };
+
+  Analysis analyze(Project::Object &group, Mode mode);
+
+  /**
+   * Writes the merged .glb files and (deferred, between frames) places the merged objects
+   * and removes/disables the originals. Undo restores the scene (the .glb files stay).
+   * @return false + message on error
+   */
+  bool merge(Project::Scene &scene, Project::Object &group, const Settings &settings, std::string &message);
+
+  void openPopup(uint32_t groupUUID);
+  void drawPopup();
+}

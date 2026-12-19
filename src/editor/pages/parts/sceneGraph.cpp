@@ -14,6 +14,7 @@
 #include "IconsMaterialDesignIcons.h"
 #include "imgui_internal.h"
 #include "../../undoRedo.h"
+#include "../../groupMerge.h"
 #include "../../selectionUtils.h"
 
 namespace
@@ -936,6 +937,11 @@ namespace
               scenePtr->unpackPrefabInstance(uuid);
             });
           }
+
+          if (!obj.children.empty() && ImGui::MenuItem(ICON_MDI_VECTOR_COMBINE " Merge into One Draw Call...")) {
+            Editor::GroupMerge::openPopup(obj.uuid);
+          }
+          ImGui::SetItemTooltip("Merges identical static models in this group into one model (one draw per material)");
 
           if (ImGui::MenuItem(ICON_MDI_TRASH_CAN " Delete"))deleteObj = &obj;
         }

@@ -11,6 +11,7 @@
 #include "../undoRedo.h"
 #include "../selectionUtils.h"
 #include "../brushTools.h"
+#include "../groupMerge.h"
 #include "../../context.h"
 
 #define IMVIEWGUIZMO_IMPLEMENTATION 1
@@ -406,6 +407,7 @@ void Editor::Scene::draw()
   }
 
   BrushTools::drawBakePopup();
+  GroupMerge::drawPopup();
 
   if (projectSettingsOpen) {
     ImVec2 windowSize{600_px,400_px};
