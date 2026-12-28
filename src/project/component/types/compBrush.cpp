@@ -274,6 +274,7 @@ namespace Project::Component::Brush
 
   void draw3D(Object& obj, Entry &entry, Editor::Viewport3D &vp, SDL_GPUCommandBuffer* cmdBuff, SDL_GPURenderPass* pass)
   {
+    if(!vp.isFirst3DLayerPass())return; // brushes have no draw-layer, draw them once
     Data &data = *static_cast<Data*>(entry.data.get());
     auto params = getParams(obj, entry);
     auto trans = obj.getDisplayTrans();
